@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0] - 2026-12-02
+
+### Added
+- **Reusable Composite GitHub Action ATO Gate (`action.yml`)**:
+  - SHA-pinned composite action compiling NIST OSCAL `1.1.2` `component-definition`, `ssp`, `assessment-results`, `poam`, and Markdown SSP artifacts from any caller `--fixtures-dir`, verifying `opa check --strict`, `opa test -v`, and `opa eval --fail-defined` (`manifest_guard` + `ssp_gate`), and outputting `oscal-dir` + `ato-status`.
+  - Extended `security-assurance build-all` (`--fixtures-dir`, `--oscal-dir`, `--rendered-dir`) and `security-assurance evaluate` (`--fixtures-dir`) CLI options and added a live `action-selftest` job in `.github/workflows/ci.yml`.
+
 ## [1.1.0] - 2026-11-21
 
 ### Changed

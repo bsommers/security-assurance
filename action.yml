@@ -1,0 +1,88 @@
+name: "MCP Continuous Security Assurance ATO Gate"
+description: "Compiles NIST OSCAL 1.1.2 SSP/SAR/POA&M bundles and runs OPA Rego v1 manifest_guard & ssp_gate policies for forged MCP servers."
+author: "Bill Sommers"
+
+inputs:
+  fixtures-dir:
+    description: "Directory containing forge-manifest.json, forge-release-artifacts.json, and validate-mcp-evidence.json"
+    required: false
+    default: "fixtures/forge-acme-incidents"
+  oscal-output-dir:
+    description: "Output directory for compiled OSCAL 1.1.2 JSON and Markdown SSP artifacts"
+    required: false
+    default: "oscal-ato-bundle"
+  opa-version:
+    description: "Open Policy Agent CLI version passed to setup-opa"
+    required: false
+    default: "latest"
+
+outputs:
+  oscal-dir:
+    description: "Directory containing the compiled OSCAL 1.1.2 JSON bundle"
+    value: ${{ steps.gate.outputs.oscal-dir }}
+  ato-status:
+    description: "PASS or FAIL verdict from the OPA Rego + OSCAL ATO gate"
+    value: ${{ steps.gate.outputs.ato-status }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Open Policy Agent (OPA)
+      uses: open-policy-agent/setup-opa@b2b258e089860efaadaaf71bf6e3aecb4a3eeff1 # v2.4.0
+      with:
+        version: ${{ inputs.opa-version }}
+
+    - name: Set up uv and Python 3.12
+      uses: astral-sh/setup-uv@f94ec6bedd8674c4426838e6b50417d36b6ab231 # v5.3.1
+      with:
+        python-version: "3.12"
+
+    - name: Run OSCAL 1.1.2 Compilation & OPA Rego v1 ATO Gate
+      id: gate
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        FIXTURES_DIR: ${{ inputs.fixtures-dir }}
+        OSCAL_OUT_DIR: ${{ inputs.oscal-output-dir }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${OSCAL_OUT_DIR}/oscal" "${OSCAL_OUT_DIR}/rendered"
+
+        uv run --project "${ACTION_PATH}" python -m security_assurance.cli build-all \
+          --fixtures-dir "${FIXTURES_DIR}" \
+          --oscal-dir "${OSCAL_OUT_DIR}/oscal" \
+          --rendered-dir "${OSCAL_OUT_DIR}/rendered"
+
+        uv run --project "${ACTION_PATH}" python -m security_assurance.cli evaluate \
+          --fixtures-dir "${FIXTURES_DIR}"
+
+        opa check --strict "${ACTION_PATH}/policies/"
+        opa test -v "${ACTION_PATH}/policies/"
+
+        python3 - "${FIXTURES_DIR}" "${OSCAL_OUT_DIR}/oscal" <<'PY'
+        import json, sys
+        from pathlib import Path
+        fx = Path(sys.argv[1])
+        oscal_dir = Path(sys.argv[2])
+        (oscal_dir / "forge-input.json").write_text(json.dumps({
+            "manifest": json.loads((fx / "forge-manifest.json").read_text()),
+            "release": json.loads((fx / "forge-release-artifacts.json").read_text()),
+        }), encoding="utf-8")
+        (oscal_dir / "oscal-input.json").write_text(json.dumps({
+            "ssp": json.loads((oscal_dir / "ssp-acme-incidents.json").read_text()),
+            "sar": json.loads((oscal_dir / "assessment-results-acme-incidents.json").read_text()),
+            "poam": json.loads((oscal_dir / "poam-acme-incidents.json").read_text()),
+        }), encoding="utf-8")
+        PY
+
+        opa eval --fail-defined \
+          -i "${OSCAL_OUT_DIR}/oscal/forge-input.json" \
+          -d "${ACTION_PATH}/policies/forge/manifest_guard.rego" \
+          'data.assurance.forge.manifest_guard.deny[_]'
+        opa eval --fail-defined \
+          -i "${OSCAL_OUT_DIR}/oscal/oscal-input.json" \
+          -d "${ACTION_PATH}/policies/oscal/ssp_gate.rego" \
+          'data.assurance.oscal.ssp_gate.deny[_]'
+
+        echo "oscal-dir=${OSCAL_OUT_DIR}" >> "${GITHUB_OUTPUT}"
+        echo "ato-status=PASS" >> "${GITHUB_OUTPUT}"

@@ -76,3 +76,26 @@ jobs:
 
       - name: Pytest suite
         run: uv run pytest -v
+
+  action-selftest:
+    name: Composite ATO Gate Action Self-Test (action.yml)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Run Composite ATO Gate Action
+        id: ato
+        uses: ./
+        with:
+          fixtures-dir: fixtures/forge-acme-incidents
+          oscal-output-dir: /tmp/ato-selftest-bundle
+
+      - name: Verify Action Outputs
+        run: |
+          test "${{ steps.ato.outputs.ato-status }}" = "PASS"
+          test -f "${{ steps.ato.outputs.oscal-dir }}/oscal/ssp-acme-incidents.json"
+          test -f "${{ steps.ato.outputs.oscal-dir }}/rendered/acme-incidents-SSP.md"
